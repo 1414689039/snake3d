@@ -39,9 +39,15 @@
     color: #fff; font-size: 36px; z-index: 15; display: none;
     text-shadow: 0 3px 0 rgba(0,0,0,.3), 0 6px 16px rgba(0,0,0,.4); user-select: none; pointer-events: none;
   }
+  /* 电影感暗角 */
+  #vignette {
+    position: fixed; inset: 0; z-index: 5; pointer-events: none;
+    background: radial-gradient(ellipse at center, transparent 58%, rgba(0, 25, 10, 0.38) 100%);
+  }
 </style>
 </head>
 <body>
+<div id="vignette"></div>
 <div id="hud">
   <div class="score">🍎 <span id="score">0</span></div>
   <div class="best">最高 <span id="best">0</span></div>
@@ -84,6 +90,32 @@
     const t = new THREE.CanvasTexture(c);
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
     t.encoding = THREE.sRGBEncoding;   // 正确的色彩空间，否则发灰
+    return t;
+  }
+
+  // 从高度图生成法线贴图（Sobel），供 PBR 光照使用
+  function normalTex(size, drawHeight, strength) {
+    const c = document.createElement('canvas');
+    c.width = c.height = size;
+    const g = c.getContext('2d');
+    g.fillStyle = '#808080'; g.fillRect(0, 0, size, size);
+    drawHeight(g, size);
+    const src = g.getImageData(0, 0, size, size).data;
+    const out = g.createImageData(size, size);
+    const h = (x, y) => src[(((y + size) % size) * size + ((x + size) % size)) * 4] / 255;
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+      const dx = (h(x + 1, y) - h(x - 1, y)) * strength;
+      const dy = (h(x, y + 1) - h(x, y - 1)) * strength;
+      const inv = 1 / Math.sqrt(dx * dx + dy * dy + 1);
+      const i = (y * size + x) * 4;
+      out.data[i] = (-dx * inv * 0.5 + 0.5) * 255;
+      out.data[i + 1] = (dy * inv * 0.5 + 0.5) * 255;
+      out.data[i + 2] = inv * 255;
+      out.data[i + 3] = 255;
+    }
+    g.putImageData(out, 0, 0);
+    const t = new THREE.CanvasTexture(c);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
     return t;
   }
 
@@ -157,7 +189,7 @@
   const scene = new THREE.Scene();
   scene.fog = new THREE.Fog(0xaad8e8, 30, 90);
 
-  // 渐变天空穹顶（上深蓝 → 地平线暖白）
+  // 渐变天空穹顶（上深蓝 → 地平线暖白）+ 太阳光晕
   let skyDome;
   {
     const skyTex = canvasTex(512, (g, s) => {
@@ -173,6 +205,50 @@
       new THREE.SphereGeometry(90, 24, 16),
       new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false }));
     scene.add(skyDome);
+    // 太阳光晕（发光贴片，跟随穹顶）
+    const haloTex = canvasTex(128, (g, s) => {
+      const grad = g.createRadialGradient(s / 2, s / 2, 2, s / 2, s / 2, s / 2);
+      grad.addColorStop(0, 'rgba(255,250,225,1)');
+      grad.addColorStop(0.25, 'rgba(255,240,190,0.85)');
+      grad.addColorStop(1, 'rgba(255,240,190,0)');
+      g.fillStyle = grad;
+      g.fillRect(0, 0, s, s);
+    });
+    const halo = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: haloTex, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
+    halo.scale.setScalar(28);
+    halo.position.set(38, 52, -45);
+    skyDome.add(halo);
+  }
+
+  // 环境反射贴图（六面立方体：天空/地平线/草地/太阳）——仿真的关键
+  {
+    const face = (draw) => {
+      const c = document.createElement('canvas');
+      c.width = c.height = 64;
+      draw(c.getContext('2d'), 64);
+      return c;
+    };
+    const skyGrad = (g, s) => {
+      const grad = g.createLinearGradient(0, 0, 0, s);
+      grad.addColorStop(0, '#5a9bd6');
+      grad.addColorStop(0.6, '#a8d4ee');
+      grad.addColorStop(1, '#cfe8d8');
+      g.fillStyle = grad; g.fillRect(0, 0, s, s);
+    };
+    const px = face((g, s) => {   // 太阳所在面
+      skyGrad(g, s);
+      const grad = g.createRadialGradient(s * .5, s * .45, 2, s * .5, s * .45, s * .4);
+      grad.addColorStop(0, 'rgba(255,250,220,1)');
+      grad.addColorStop(1, 'rgba(255,240,180,0)');
+      g.fillStyle = grad; g.fillRect(0, 0, s, s);
+    });
+    const nx = face(skyGrad), pz = face(skyGrad), nz = face(skyGrad);
+    const py = face((g, s) => { g.fillStyle = '#4a8fd0'; g.fillRect(0, 0, s, s); });
+    const ny = face((g, s) => { g.fillStyle = '#5a9440'; g.fillRect(0, 0, s, s); });
+    const cubeTex = new THREE.CubeTexture([px, nx, py, ny, pz, nz]);
+    cubeTex.needsUpdate = true;
+    scene.environment = cubeTex;
   }
 
   const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 220);
@@ -273,8 +349,22 @@
 
   // ---------- 共享素材 ----------
   const groundGeo = new THREE.PlaneGeometry(CHUNK, CHUNK);
-  const groundMat = new THREE.MeshStandardMaterial({ map: grassTex, roughness: .95 });
+  const groundMat = new THREE.MeshStandardMaterial({ map: grassTex, roughness: .92 });
   grassTex.repeat.set(3, 3);
+  // 草地法线（细颗粒起伏）
+  {
+    const n = normalTex(256, (g, s) => {
+      for (let i = 0; i < 2500; i++) {
+        const v = 90 + Math.random() * 120 | 0;
+        g.fillStyle = `rgb(${v},${v},${v})`;
+        g.beginPath(); g.arc(Math.random() * s, Math.random() * s, 1 + Math.random() * 3, 0, 7); g.fill();
+      }
+    }, 2.2);
+    n.repeat.set(3, 3);
+    groundMat.normalMap = n;
+    groundMat.normalScale.set(0.5, 0.5);
+  }
+  groundMat.envMapIntensity = 0.2;
 
   // 岩石：顶点噪点位移的不规则几何体，3 种变体
   function makeRockGeo(seed) {
@@ -292,13 +382,65 @@
     return geo;
   }
   const rockGeos = [makeRockGeo(1), makeRockGeo(7), makeRockGeo(13)];
-  const rockMat = new THREE.MeshStandardMaterial({ color: 0x87898f, roughness: .85, flatShading: true });
-  const rockMatDark = new THREE.MeshStandardMaterial({ color: 0x6e7076, roughness: .9, flatShading: true });
+  const rockNormal = normalTex(256, (g, s) => {
+    for (let i = 0; i < 120; i++) {
+      const v = 70 + Math.random() * 140 | 0;
+      g.fillStyle = `rgb(${v},${v},${v})`;
+      g.beginPath(); g.arc(Math.random() * s, Math.random() * s, 8 + Math.random() * 30, 0, 7); g.fill();
+    }
+  }, 3.0);
+  const rockMat = new THREE.MeshStandardMaterial({ color: 0x87898f, roughness: .8, flatShading: true, normalMap: rockNormal, envMapIntensity: .35 });
+  const rockMatDark = new THREE.MeshStandardMaterial({ color: 0x6e7076, roughness: .85, flatShading: true, normalMap: rockNormal, envMapIntensity: .3 });
 
-  // 草叶：交叉面片草丛
+  // 3D 草叶：交叉面片 + 手绘叶片贴图 + 实例化渲染
+  const bladeTex = (() => {
+    const c = document.createElement('canvas');
+    c.width = c.height = 128;
+    const g = c.getContext('2d');
+    g.clearRect(0, 0, 128, 128);
+    for (let b = 0; b < 5; b++) {
+      const x0 = 18 + b * 22 + Math.random() * 8;
+      const grad = g.createLinearGradient(0, 128, 0, 20);
+      grad.addColorStop(0, ['#3f7a26', '#4c8a2c', '#549533'][b % 3]);
+      grad.addColorStop(1, ['#6db344', '#88c95c', '#7cb84f'][b % 3]);
+      g.fillStyle = grad;
+      g.beginPath();
+      g.moveTo(x0 - 6, 128);
+      g.quadraticCurveTo(x0 - 3, 60, x0 + (Math.random() - .5) * 24, 16 + Math.random() * 30);
+      g.quadraticCurveTo(x0 + 5, 60, x0 + 6, 128);
+      g.fill();
+    }
+    const t = new THREE.CanvasTexture(c);
+    t.encoding = THREE.sRGBEncoding;
+    return t;
+  })();
+  const bladeGeo = (() => {
+    const p1 = new THREE.PlaneGeometry(0.55, 0.85);
+    p1.translate(0, 0.42, 0);
+    const p2 = p1.clone();
+    p2.rotateY(Math.PI / 2);
+    // 手工合并两个面片
+    const geo = new THREE.BufferGeometry();
+    const attrs = ['position', 'normal', 'uv'];
+    for (const name of attrs) {
+      const a1 = p1.attributes[name], a2 = p2.attributes[name];
+      const arr = new Float32Array(a1.array.length + a2.array.length);
+      arr.set(a1.array); arr.set(a2.array, a1.array.length);
+      geo.setAttribute(name, new THREE.BufferAttribute(arr, a1.itemSize));
+    }
+    const idx = [];
+    const i1 = p1.index.array, i2 = p2.index.array;
+    for (const i of i1) idx.push(i);
+    for (const i of i2) idx.push(i + p1.attributes.position.count);
+    geo.setIndex(idx);
+    return geo;
+  })();
+  const bladeMat = new THREE.MeshStandardMaterial({
+    map: bladeTex, alphaTest: 0.45, side: THREE.DoubleSide, roughness: .9, envMapIntensity: .2 });
+
   const tuftGeo = new THREE.ConeGeometry(0.16, 0.75, 5);
-  const tuftMat1 = new THREE.MeshStandardMaterial({ color: 0x3f8f35, roughness: .9 });
-  const tuftMat2 = new THREE.MeshStandardMaterial({ color: 0x5cb84a, roughness: .9 });
+  const tuftMat1 = new THREE.MeshStandardMaterial({ color: 0x2e6b22, roughness: .9 });
+  const tuftMat2 = new THREE.MeshStandardMaterial({ color: 0x3f8f35, roughness: .9 });
 
   const bushGeo = new THREE.IcosahedronGeometry(0.6, 1);
   const bushMats = [
@@ -322,11 +464,17 @@
   const rimMat = new THREE.MeshStandardMaterial({ color: 0x7a5a36, roughness: .95 });
 
   const mudGeo = new THREE.CircleGeometry(1, 24);
-  const mudMat = new THREE.MeshStandardMaterial({ color: 0x6b4f2e, roughness: 1 });
+  // 湿泥：低粗糙度 + 强环境反射 = 水面质感
+  const mudMat = new THREE.MeshStandardMaterial({ color: 0x4a3a26, roughness: .12, envMapIntensity: 1.2 });
 
   const berryGeo = new THREE.SphereGeometry(0.18, 12, 10);
   const berryMat = new THREE.MeshStandardMaterial({ color: 0x7a2a8e, emissive: 0x2a0a33, roughness: .4 });
   const stemMat = new THREE.MeshStandardMaterial({ color: 0x4a6a2a, roughness: .8 });
+
+  // 十六进制颜色按 sRGB 声明，需转成线性空间，否则输出偏白
+  [rockMat, rockMatDark, tuftMat1, tuftMat2, bushMats[0], bushMats[1], bushMats[2],
+   trunkMat, canopyMats[0], canopyMats[1], rimMat, mudMat, berryMat, stemMat]
+    .forEach(m => m.color.convertSRGBToLinear());
 
   // ---------- 确定性哈希 ----------
   const mod = (n, m) => ((n % m) + m) % m;
@@ -441,7 +589,28 @@
     }
 
     // 草丛 / 灌木簇
-    const nTuft = 8 + Math.floor(hash(i, j, 21) * 8);
+    // 3D 草叶（实例化，每块地 ~110 株）+ 少量草锥
+    {
+      const COUNT = 110;
+      const inst = new THREE.InstancedMesh(bladeGeo, bladeMat, COUNT);
+      const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), pos = new THREE.Vector3(), scl = new THREE.Vector3();
+      const up = new THREE.Vector3(0, 1, 0);
+      const col = new THREE.Color();
+      for (let k = 0; k < COUNT; k++) {
+        pos.set((i + hash(i, j, 300 + k * 3)) * CHUNK, -0.48, (j + hash(i, j, 301 + k * 3)) * CHUNK);
+        q.setFromAxisAngle(up, hash(i, j, 302 + k * 3) * 6.28);
+        const sc = 0.7 + hash(i, j, 303 + k * 3) * 1.1;
+        scl.set(sc, sc * (0.8 + hash(i, j, 304 + k * 3) * 0.6), sc);
+        m4.compose(pos, q, scl);
+        inst.setMatrixAt(k, m4);
+        col.setHSL(0.28 + hash(i, j, 305 + k * 3) * 0.06, 0.55, 0.35 + hash(i, j, 306 + k * 3) * 0.2);
+        inst.setColorAt(k, col);
+      }
+      inst.instanceMatrix.needsUpdate = true;
+      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+      g.add(inst);
+    }
+    const nTuft = 4 + Math.floor(hash(i, j, 21) * 4);
     for (let k = 0; k < nTuft; k++) {
       const m = new THREE.Mesh(tuftGeo, hash(i, j, 30 + k) < 0.5 ? tuftMat1 : tuftMat2);
       m.position.set((i + hash(i, j, 40 + k)) * CHUNK, -0.15, (j + hash(i, j, 50 + k)) * CHUNK);
@@ -508,10 +677,26 @@
   }
 
   // ---------- 蛇 ----------
-  const skinMat = new THREE.MeshStandardMaterial({ map: skinTex, roughness: .55 });
-  const headMat = new THREE.MeshStandardMaterial({ map: skinTex, roughness: .45 });
-  const whiteMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .3 });
-  const blackMat = new THREE.MeshStandardMaterial({ color: 0x222222, roughness: .3 });
+  const skinNormal = normalTex(512, (g, s) => {
+    const r = 16;
+    for (let y = 0; y < s / r + 2; y++) for (let x = 0; x < s / (r * 2) + 2; x++) {
+      const cx = x * r * 2 + (y % 2) * r, cy = y * r;
+      const grad = g.createRadialGradient(cx, cy, 1, cx, cy, r);
+      grad.addColorStop(0, '#b0b0b0');
+      grad.addColorStop(0.75, '#909090');
+      grad.addColorStop(1, '#404040');
+      g.fillStyle = grad;
+      g.beginPath(); g.arc(cx, cy, r, 0, 7); g.fill();
+    }
+  }, 2.5);
+  const skinMat = new THREE.MeshStandardMaterial({
+    map: skinTex, normalMap: skinNormal, roughness: .4, envMapIntensity: .5 });
+  skinMat.normalScale.set(0.7, 0.7);
+  const headMat = new THREE.MeshStandardMaterial({
+    map: skinTex, normalMap: skinNormal, roughness: .35, envMapIntensity: .5 });
+  headMat.normalScale.set(0.7, 0.7);
+  const whiteMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .1, envMapIntensity: .8 });
+  const blackMat = new THREE.MeshStandardMaterial({ color: 0x222222, roughness: .15, envMapIntensity: .8 });
   const tongueMat = new THREE.MeshStandardMaterial({ color: 0xff5566, roughness: .4 });
 
   const bodyMesh = new THREE.Mesh(new THREE.BufferGeometry(), skinMat);
@@ -620,8 +805,8 @@
     const body = new THREE.Mesh(
       new THREE.SphereGeometry(0.42, 18, 14),
       gold
-        ? new THREE.MeshStandardMaterial({ color: 0xffc832, emissive: 0x8a5a00, roughness: .25 })
-        : new THREE.MeshStandardMaterial({ color: 0xe8332a, roughness: .35 }));
+        ? new THREE.MeshStandardMaterial({ color: 0xffc832, emissive: 0x8a5a00, roughness: .1, metalness: .6, envMapIntensity: 1.4 })
+        : new THREE.MeshStandardMaterial({ color: 0xd92e24, roughness: .2, envMapIntensity: 1.0 }));
     body.scale.y = 0.92;
     body.castShadow = true;
     apple.add(body);
