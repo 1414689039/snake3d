@@ -83,46 +83,107 @@
     draw(c.getContext('2d'), size);
     const t = new THREE.CanvasTexture(c);
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.encoding = THREE.sRGBEncoding;   // 正确的色彩空间，否则发灰
     return t;
   }
 
-  const grassTex = canvasTex(512, (g, s) => {
-    g.fillStyle = '#79c44e'; g.fillRect(0, 0, s, s);
-    for (let i = 0; i < 60; i++) {
-      const r = 20 + Math.random() * 60;
-      g.fillStyle = Math.random() < .5 ? 'rgba(70,130,40,0.12)' : 'rgba(190,235,140,0.10)';
+  // 手绘风草地：多层色斑 + 泥土 + 数千根草叶笔触
+  const grassTex = canvasTex(1024, (g, s) => {
+    g.fillStyle = '#5fa03a'; g.fillRect(0, 0, s, s);
+    // 大块色斑打底
+    for (let i = 0; i < 90; i++) {
+      const r = 30 + Math.random() * 90;
+      g.fillStyle = ['rgba(70,125,38,0.20)', 'rgba(140,195,75,0.14)', 'rgba(48,95,32,0.18)'][i % 3];
       g.beginPath(); g.arc(Math.random() * s, Math.random() * s, r, 0, 7); g.fill();
     }
-    for (let i = 0; i < 1400; i++) {
-      g.fillStyle = Math.random() < .5 ? 'rgba(45,105,25,0.4)' : 'rgba(175,230,120,0.35)';
-      const r = 1 + Math.random() * 2;
-      g.beginPath(); g.arc(Math.random() * s, Math.random() * s, r, 0, 7); g.fill();
+    // 泥土斑块
+    for (let i = 0; i < 10; i++) {
+      const x = Math.random() * s, y = Math.random() * s;
+      for (let j = 0; j < 12; j++) {
+        g.fillStyle = 'rgba(110,85,48,0.13)';
+        g.beginPath(); g.arc(x + (Math.random() - .5) * 60, y + (Math.random() - .5) * 60, 6 + Math.random() * 14, 0, 7); g.fill();
+      }
     }
+    // 草叶笔触
+    const greens = ['#3f7a26', '#549533', '#6db344', '#336b1e', '#88c95c', '#4c8a2c'];
+    for (let i = 0; i < 6000; i++) {
+      const x = Math.random() * s, y = Math.random() * s;
+      const len = 3 + Math.random() * 7;
+      const ang = -Math.PI / 2 + (Math.random() - .5) * 0.9;
+      g.strokeStyle = greens[(Math.random() * greens.length) | 0];
+      g.globalAlpha = 0.45 + Math.random() * 0.45;
+      g.lineWidth = 1 + Math.random();
+      g.beginPath();
+      g.moveTo(x, y);
+      g.quadraticCurveTo(x + Math.cos(ang) * len * .5, y + Math.sin(ang) * len * .5,
+        x + Math.cos(ang) * len + (Math.random() - .5) * 2, y + Math.sin(ang) * len);
+      g.stroke();
+    }
+    g.globalAlpha = 1;
   });
 
-  const skinTex = canvasTex(256, (g, s) => {
-    g.fillStyle = '#58b368'; g.fillRect(0, 0, s, s);
-    g.strokeStyle = 'rgba(30,80,40,0.45)'; g.lineWidth = 3;
-    const r = 18;
-    for (let y = 0; y < s / r + 1; y++) for (let x = 0; x < s / (r * 2) + 1; x++) {
-      const ox = (y % 2) * r;
-      g.beginPath(); g.arc(x * r * 2 + ox, y * r, r, 0, Math.PI); g.stroke();
+  // 精细蛇皮：每片鳞有高光和阴影
+  const skinTex = canvasTex(512, (g, s) => {
+    g.fillStyle = '#3f9e52'; g.fillRect(0, 0, s, s);
+    const r = 16;
+    for (let y = 0; y < s / r + 2; y++) {
+      for (let x = 0; x < s / (r * 2) + 2; x++) {
+        const cx = x * r * 2 + (y % 2) * r, cy = y * r;
+        // 鳞片底色（渐变：上亮下暗）
+        const grad = g.createLinearGradient(cx, cy - r, cx, cy + r);
+        grad.addColorStop(0, '#5cbf6e');
+        grad.addColorStop(0.5, '#3f9e52');
+        grad.addColorStop(1, '#2c7439');
+        g.fillStyle = grad;
+        g.beginPath(); g.arc(cx, cy, r - 1, 0, Math.PI); g.fill();
+        // 顶部高光
+        g.fillStyle = 'rgba(210,255,215,0.3)';
+        g.beginPath(); g.arc(cx, cy - r * 0.25, r * 0.5, Math.PI * 1.15, Math.PI * 1.85); g.fill();
+        // 描边
+        g.strokeStyle = 'rgba(20,55,28,0.65)'; g.lineWidth = 2;
+        g.beginPath(); g.arc(cx, cy, r - 1, 0, Math.PI); g.stroke();
+      }
     }
-    g.fillStyle = 'rgba(220,255,190,0.25)';
-    g.fillRect(0, s * 0.42, s, s * 0.16);
+    // 腹部浅色带
+    const belly = g.createLinearGradient(0, s * 0.4, 0, s * 0.6);
+    belly.addColorStop(0, 'rgba(225,250,190,0)');
+    belly.addColorStop(0.5, 'rgba(225,250,190,0.16)');
+    belly.addColorStop(1, 'rgba(225,250,190,0)');
+    g.fillStyle = belly;
+    g.fillRect(0, s * 0.4, s, s * 0.2);
   });
 
   // ---------- 场景 ----------
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x87ceeb);
-  scene.fog = new THREE.Fog(0x87ceeb, 22, 46);
+  scene.fog = new THREE.Fog(0xaad8e8, 30, 90);
 
-  const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 120);
+  // 渐变天空穹顶（上深蓝 → 地平线暖白）
+  let skyDome;
+  {
+    const skyTex = canvasTex(512, (g, s) => {
+      const grad = g.createLinearGradient(0, 0, 0, s);
+      grad.addColorStop(0, '#3d7ec2');
+      grad.addColorStop(0.45, '#7cb8e6');
+      grad.addColorStop(0.75, '#b8ddf0');
+      grad.addColorStop(1, '#e8f2e0');
+      g.fillStyle = grad;
+      g.fillRect(0, 0, s, s);
+    });
+    skyDome = new THREE.Mesh(
+      new THREE.SphereGeometry(90, 24, 16),
+      new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false }));
+    scene.add(skyDome);
+  }
+
+  const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 220);
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setSize(innerWidth, innerHeight);
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.0;
+  renderer.outputEncoding = THREE.sRGBEncoding;
   document.body.appendChild(renderer.domElement);
 
   // ---------- VR（WebXR）支持 ----------
@@ -182,9 +243,9 @@
     hudTex.needsUpdate = true;
   }
 
-  scene.add(new THREE.AmbientLight(0xffffff, 0.5));
-  scene.add(new THREE.HemisphereLight(0xbfe8ff, 0x5da244, 0.55));
-  const sun = new THREE.DirectionalLight(0xfff3d6, 1.0);
+  scene.add(new THREE.AmbientLight(0xffffff, 0.32));
+  scene.add(new THREE.HemisphereLight(0x9fd8ff, 0x4f8f3f, 0.45));
+  const sun = new THREE.DirectionalLight(0xffe9c4, 1.0);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
   sun.shadow.camera.left = sun.shadow.camera.bottom = -24;
@@ -215,15 +276,45 @@
   const groundMat = new THREE.MeshStandardMaterial({ map: grassTex, roughness: .95 });
   grassTex.repeat.set(3, 3);
 
-  const rockGeo = new THREE.DodecahedronGeometry(1, 0);
-  const rockMat = new THREE.MeshStandardMaterial({ color: 0x8d8d94, roughness: .9, flatShading: true });
+  // 岩石：顶点噪点位移的不规则几何体，3 种变体
+  function makeRockGeo(seed) {
+    const geo = new THREE.IcosahedronGeometry(1, 1);
+    const pos = geo.attributes.position;
+    const v = new THREE.Vector3();
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i);
+      const n = Math.sin(v.x * 5.1 + seed) * Math.cos(v.y * 4.3 + seed * 2) * Math.sin(v.z * 4.7 + seed * 3);
+      v.multiplyScalar(1 + n * 0.22);
+      v.y *= 0.8;
+      pos.setXYZ(i, v.x, v.y, v.z);
+    }
+    geo.computeVertexNormals();
+    return geo;
+  }
+  const rockGeos = [makeRockGeo(1), makeRockGeo(7), makeRockGeo(13)];
+  const rockMat = new THREE.MeshStandardMaterial({ color: 0x87898f, roughness: .85, flatShading: true });
+  const rockMatDark = new THREE.MeshStandardMaterial({ color: 0x6e7076, roughness: .9, flatShading: true });
 
+  // 草叶：交叉面片草丛
   const tuftGeo = new THREE.ConeGeometry(0.16, 0.75, 5);
   const tuftMat1 = new THREE.MeshStandardMaterial({ color: 0x3f8f35, roughness: .9 });
   const tuftMat2 = new THREE.MeshStandardMaterial({ color: 0x5cb84a, roughness: .9 });
 
-  const bushGeo = new THREE.IcosahedronGeometry(0.6, 0);
-  const bushMat = new THREE.MeshStandardMaterial({ color: 0x2f7a2e, roughness: .9 });
+  const bushGeo = new THREE.IcosahedronGeometry(0.6, 1);
+  const bushMats = [
+    new THREE.MeshStandardMaterial({ color: 0x2f7a2e, roughness: .85 }),
+    new THREE.MeshStandardMaterial({ color: 0x3d9140, roughness: .85 }),
+    new THREE.MeshStandardMaterial({ color: 0x276a26, roughness: .85 }),
+  ];
+
+  // 树：树干 + 两团树冠
+  const trunkGeo = new THREE.CylinderGeometry(0.14, 0.22, 1.4, 7);
+  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6a4a2c, roughness: .95 });
+  const canopyGeo = new THREE.IcosahedronGeometry(1, 1);
+  const canopyMats = [
+    new THREE.MeshStandardMaterial({ color: 0x2e7030, roughness: .85 }),
+    new THREE.MeshStandardMaterial({ color: 0x3a8440, roughness: .85 }),
+  ];
 
   const holeGeo = new THREE.CircleGeometry(0.55, 24);
   const holeMat = new THREE.MeshStandardMaterial({ color: 0x140d08, roughness: 1 });
@@ -274,19 +365,46 @@
     ground.receiveShadow = true;
     g.add(ground);
 
-    // 石头
+    // 石头（几何变体 + 双材质随机）
     const nRocks = hash(i, j, 1) < 0.45 ? (hash(i, j, 2) < 0.35 ? 2 : 1) : 0;
     for (let k = 0; k < nRocks; k++) {
       const r = 0.55 + hash(i, j, 3 + k) * 0.6;
       const x = (i + 0.15 + hash(i, j, 5 + k) * 0.7) * CHUNK;
       const z = (j + 0.15 + hash(i, j, 7 + k) * 0.7) * CHUNK;
-      const m = new THREE.Mesh(rockGeo, rockMat);
+      const m = new THREE.Mesh(
+        rockGeos[Math.floor(hash(i, j, 4 + k) * 3)],
+        hash(i, j, 12 + k) < 0.5 ? rockMat : rockMatDark);
       m.position.set(x, r * 0.25 - 0.4, z);
       m.scale.set(r, r * (0.7 + hash(i, j, 13 + k) * 0.5), r);
-      m.rotation.set(hash(i, j, 15 + k) * 3, hash(i, j, 17 + k) * 3, hash(i, j, 19 + k) * 3);
+      m.rotation.set(0, hash(i, j, 17 + k) * 6.28, 0);
       m.castShadow = m.receiveShadow = true;
       g.add(m);
       rocks.push({ x, z, r: r * 0.9, key });
+    }
+
+    // 树（纯装饰）
+    if (hash(i, j, 200) < 0.3) {
+      const tx = (i + 0.15 + hash(i, j, 201) * 0.7) * CHUNK;
+      const tz = (j + 0.15 + hash(i, j, 202) * 0.7) * CHUNK;
+      const tree = new THREE.Group();
+      const trunk = new THREE.Mesh(trunkGeo, trunkMat);
+      trunk.position.y = 0.2;
+      trunk.castShadow = true;
+      tree.add(trunk);
+      const c1 = new THREE.Mesh(canopyGeo, canopyMats[Math.floor(hash(i, j, 203) * 2)]);
+      c1.position.y = 1.35;
+      c1.scale.set(1, 0.85, 1);
+      c1.castShadow = true;
+      tree.add(c1);
+      const c2 = new THREE.Mesh(canopyGeo, canopyMats[Math.floor(hash(i, j, 204) * 2)]);
+      c2.position.set(0.4, 1.0, 0.25);
+      c2.scale.setScalar(0.6);
+      c2.castShadow = true;
+      tree.add(c2);
+      tree.scale.setScalar(0.8 + hash(i, j, 205) * 0.6);
+      tree.rotation.y = hash(i, j, 206) * 6.28;
+      tree.position.set(tx, -0.45, tz);
+      g.add(tree);
     }
 
     // 泥沼（减速区）
@@ -322,8 +440,8 @@
       berries.push({ x: bx, z: bz, r: 0.55, key, group: bg, alive: true });
     }
 
-    // 草丛 / 灌木
-    const nTuft = 6 + Math.floor(hash(i, j, 21) * 6);
+    // 草丛 / 灌木簇
+    const nTuft = 8 + Math.floor(hash(i, j, 21) * 8);
     for (let k = 0; k < nTuft; k++) {
       const m = new THREE.Mesh(tuftGeo, hash(i, j, 30 + k) < 0.5 ? tuftMat1 : tuftMat2);
       m.position.set((i + hash(i, j, 40 + k)) * CHUNK, -0.15, (j + hash(i, j, 50 + k)) * CHUNK);
@@ -333,11 +451,17 @@
     }
     const nBush = hash(i, j, 22) < 0.4 ? 1 + Math.floor(hash(i, j, 23) * 2) : 0;
     for (let k = 0; k < nBush; k++) {
-      const m = new THREE.Mesh(bushGeo, bushMat);
-      m.position.set((i + 0.2 + hash(i, j, 80 + k) * 0.6) * CHUNK, -0.1, (j + 0.2 + hash(i, j, 90 + k) * 0.6) * CHUNK);
-      m.scale.set(1 + hash(i, j, 95 + k), 0.7 + hash(i, j, 96 + k) * 0.5, 1 + hash(i, j, 97 + k));
-      m.castShadow = true;
-      g.add(m);
+      const bush = new THREE.Group();
+      const blobs = 2 + Math.floor(hash(i, j, 24 + k) * 2);
+      for (let b = 0; b < blobs; b++) {
+        const m = new THREE.Mesh(bushGeo, bushMats[Math.floor(hash(i, j, 25 + k * 3 + b) * 3)]);
+        m.position.set((hash(i, j, 80 + k * 5 + b) - .5) * 0.9, (hash(i, j, 85 + k * 5 + b)) * 0.3, (hash(i, j, 90 + k * 5 + b) - .5) * 0.9);
+        m.scale.set(0.7 + hash(i, j, 95 + k * 5 + b) * 0.8, 0.55 + hash(i, j, 96 + k * 5 + b) * 0.5, 0.7 + hash(i, j, 97 + k * 5 + b) * 0.8);
+        m.castShadow = true;
+        bush.add(m);
+      }
+      bush.position.set((i + 0.2 + hash(i, j, 98 + k) * 0.6) * CHUNK, -0.1, (j + 0.2 + hash(i, j, 99 + k) * 0.6) * CHUNK);
+      g.add(bush);
     }
 
     // 地洞
@@ -380,6 +504,7 @@
     }
     sun.position.set(head.x + 12, 22, head.z + 8);
     sun.target.position.set(head.x, 0, head.z);
+    skyDome.position.set(head.x, 0, head.z);
   }
 
   // ---------- 蛇 ----------
@@ -840,16 +965,22 @@
   // ---------- 跟随视角（VR 下改为移动 rig） ----------
   const camPos = new THREE.Vector3(0, 6, -8);
   const camTarget = new THREE.Vector3(0, 0, 3);
+  let rigYaw = 0;
   function updateCamera(dt) {
     if (renderer.xr.isPresenting) {
-      // VR：相机本地姿态交给头显，rig 只平移跟随（不旋转，防眩晕）
-      const fx = Math.sin(theta), fz = Math.cos(theta);
+      // VR：rig 平移和朝向都平滑跟随蛇头，蛇始终在正前方；转头仍由头显自由控制
+      let dyaw = theta - rigYaw;
+      dyaw = Math.atan2(Math.sin(dyaw), Math.cos(dyaw));
+      rigYaw += dyaw * (1 - Math.pow(0.01, dt / 1000));
+      const fx = Math.sin(rigYaw), fz = Math.cos(rigYaw);
+      rig.rotation.y = rigYaw;
       rig.position.set(head.x - fx * 3.5, 0, head.z - fz * 3.5);
       hudSprite.visible = true;
       return;
     }
     hudSprite.visible = false;
     rig.position.set(0, 0, 0);
+    rig.rotation.y = 0;
     const fx = Math.sin(theta), fz = Math.cos(theta);
     const wantPos = new THREE.Vector3(head.x - fx * 5.5, 5.5, head.z - fz * 5.5);
     const wantTgt = new THREE.Vector3(head.x + fx * 3, 0.5, head.z + fz * 3);
