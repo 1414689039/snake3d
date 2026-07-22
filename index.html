@@ -86,7 +86,7 @@
 </head>
 <body>
 <div id="vignette"></div>
-<div id="loading">草丛生成中…</div>
+<div id="loading">草丛生成中… <span id="load-pct"></span></div>
 <div id="hud">
   <div class="score">🍎 <span id="score">0</span></div>
   <div class="best">最高 <span id="best">0</span></div>
@@ -1425,6 +1425,12 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
   }
 
   // ---------- 启动：资产加载完进主菜单 ----------
+  {
+    const pct = document.getElementById('load-pct');
+    THREE.DefaultLoadingManager.onProgress = (url, loaded, total) => {
+      pct.textContent = total ? `${Math.round(loaded / total * 100)}%` : '';
+    };
+  }
   Promise.all([loadHDRI(), loadRocks()]).then(() => {
     document.getElementById('loading').style.display = 'none';
     document.getElementById('menu').style.display = 'flex';
